@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>重力異常正演與非唯一性｜Gravity Anomaly Modelling</title>
+<style>
+:root{--bg:#0a1512;--panel:#12241e;--panel2:#0e1d18;--ink:#e6f5ee;--mut:#9dc4b2;--acc:#3ddc97;--acc2:#ffb454;--bad:#ff6b81;--line:#23473a}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:radial-gradient(1000px 500px at 85% -10%,#173d2f,var(--bg));color:var(--ink);line-height:1.55}
+header{padding:22px 16px 6px;max-width:1180px;margin:auto}h1{margin:0;font-size:clamp(24px,4.5vw,38px)}h1 .en{color:var(--acc);font-size:.55em;display:block;letter-spacing:.04em}
+.sub{color:var(--mut);max-width:80ch}.wrap{max-width:1180px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.grid{display:grid;grid-template-columns:1.5fr 1fr;gap:14px}@media(max-width:860px){.grid{grid-template-columns:1fr}}
+.card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+h2{margin:0 0 10px;font-size:18px}h3{margin:14px 0 6px;font-size:15px;color:var(--acc)}
+canvas{width:100%;height:auto;display:block;background:#08120e;border:1px solid var(--line);border-radius:12px;touch-action:none}
+label{display:block;font-size:13px;color:var(--mut);margin:10px 0 2px}label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}select{width:100%;background:#08120e;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}button{background:#17352a;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 13px;cursor:pointer;font-size:14px}
+button:hover{border-color:var(--acc)}button.primary{background:var(--acc);color:#04301e;font-weight:700;border-color:var(--acc)}
+button[aria-pressed=true]{background:var(--acc2);color:#2b1800;font-weight:700}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right}th{color:var(--mut)}td:first-child,th:first-child{text-align:left}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.kpi{background:#08120e;border:1px solid var(--line);border-radius:12px;padding:10px}.kpi .v{font-size:19px;font-weight:700;color:var(--acc)}.kpi .k{font-size:12px;color:var(--mut)}
+.note{font-size:13px;color:var(--mut)}code{background:#08120e;padding:1px 5px;border-radius:5px}.scroll{overflow-x:auto}
+footer{max-width:1180px;margin:auto;padding:0 16px 34px;color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+<h1>重力異常正演與非唯一性<span class="en">GRAVITY ANOMALY MODELLING</span></h1>
+<p class="sub">在剖面上畫出地下多邊形密度體，用 Talwani 二維多邊形公式正演布格（Bouguer）重力異常；再用第二個模型 B 試著重現同一條異常曲線，親身體驗位場反演的<b>非唯一性</b>與深度–密度 trade-off。</p>
+</header>
+<div class="wrap">
+<div class="grid">
+<section class="card">
+<h2>地下剖面（示意；x、深度單位 km，z 向下）</h2>
+<canvas id="section" width="760" height="440" aria-label="地下多邊形剖面"></canvas>
+<div class="btns">
+<button id="editA" aria-pressed="true">編輯模型 A（綠）</button>
+<button id="editB" aria-pressed="false">編輯模型 B（橘）</button>
+<button id="undoVertex">刪除最後頂點</button>
+</div>
+<p class="note">操作：拖曳頂點移動形狀；在空白處點擊新增頂點（插入最近邊）。多邊形沿走向無限延伸（2D 假設，教學模型）。</p>
+<h3>布格異常剖面 Δg（mGal）</h3>
+<canvas id="profile" width="760" height="300" aria-label="重力異常剖面"></canvas>
+<p class="note"><span style="color:var(--acc)">— 模型 A</span>　<span style="color:var(--acc2)">— 模型 B</span>　<span style="color:var(--bad)">— 差異 A−B</span></p>
+</section>
+<section class="card">
+<h2>模型控制</h2>
+<label>預設情境</label>
+<select id="preset">
+<option value="orebody">矩形礦體 vs 深部大體（非唯一性）</option>
+<option value="salt">鹽丘（負密度差）</option>
+<option value="fault">斷層階梯（密度界面落差）</option>
+<option value="cylinder">圓柱近似（多邊形逼近）</option>
+<option value="basin">沉積盆地（低密度）</option>
+</select>
+<label>模型 A 密度差 Δρ<sub>A</sub><b><span id="rhoAV">0.60</span> g/cm³</b></label>
+<input type="range" id="rhoA" min="-1" max="1.5" step="0.01" value="0.6">
+<label>模型 B 密度差 Δρ<sub>B</sub><b><span id="rhoBV">0.25</span> g/cm³</b></label>
+<input type="range" id="rhoB" min="-1" max="1.5" step="0.01" value="0.25">
+<label>模型 B 深度平移（trade-off 探索）<b><span id="shiftBV">0</span> km</b></label>
+<input type="range" id="shiftB" min="-3" max="8" step="0.1" value="0">
+<label>模型 B 水平縮放<b><span id="scaleBV">1.00</span>×</b></label>
+<input type="range" id="scaleB" min="0.4" max="2.2" step="0.01" value="1">
+<div class="btns">
+<button id="fitB" class="primary">等效源擬合：自動調整 Δρ<sub>B</sub> 匹配 A</button>
+<button id="toggleB" aria-pressed="true">顯示模型 B</button>
+</div>
+<p class="note" id="status" role="status">就緒。</p>
+<div class="kpis">
+<div class="kpi"><div class="v" id="kPeakA">—</div><div class="k">A 異常峰值 (mGal)</div></div>
+<div class="kpi"><div class="v" id="kPeakB">—</div><div class="k">B 異常峰值 (mGal)</div></div>
+<div class="kpi"><div class="v" id="kRmsDiff">—</div><div class="k">A−B RMS 差異 (mGal)</div></div>
+<div class="kpi"><div class="v" id="kCorr">—</div><div class="k">A/B 剖面相關係數</div></div>
+</div>
+<h3>布格平板校正小算盤</h3>
+<label>平板厚度 h<b><span id="slabHV">100</span> m</b></label>
+<input type="range" id="slabH" min="0" max="1000" step="10" value="100">
+<label>平板密度 ρ<b><span id="slabRV">2.67</span> g/cm³</b></label>
+<input type="range" id="slabR" min="1" max="3.5" step="0.01" value="2.67">
+<p class="note">Δg = 2πGρh = <b id="slabOut">—</b> mGal（無限平板近似，教學公式）。</p>
+</section>
+</div>
+
+<section class="card">
+<h2>模型比較</h2>
+<div class="scroll"><table id="cmpTable"><thead><tr><th>量</th><th>模型 A</th><th>模型 B</th></tr></thead><tbody></tbody></table></div>
+<p class="note">關鍵觀念：地表重力只約束「等效質量分佈」的某些積分量。把密度體放深、放大、降低 Δρ，可以得到幾乎相同的異常（深度–密度 trade-off）；沒有鑽井、地震或地質先驗資訊時，反演不唯一。異常半寬度（half-width）主要反映源深度，是少數可直接讀出的深度線索。</p>
+</section>
+
+<section class="card">
+<h2>方法說明（教學模型）</h2>
+<p class="note">Talwani 等（1959）二維多邊形公式：走向無限長、密度差均勻的多邊形，在地表點產生的垂直重力
+<code>Δg_z = 2GΔρ ∬ z/(x²+z²) dA</code>，面積分可化為沿多邊形邊的線積分
+<code>∮ ln r · n_z ds</code>，每條邊有解析解（本頁逐邊精確計算，非數值網格近似）。單位：1 mGal = 10⁻⁵ m/s²。
+假設與限制：2D 無限走向、均勻 Δρ、平坦地表、已完成布格校正——真實資料還需地形校正、區域場分離與三維模型。預設形狀為示意範例，非真實地質構造。</p>
+</section>
+</div>
+<footer>免責聲明：本網站為非營利教育用途之教學模型與示意範例；正演結果不代表任何真實地點的地下構造，不得用於探勘、工程或安全決策。資料僅在本機瀏覽器計算，不上傳。</footer>
+
+<script>
+"use strict";
+var G_CONST=6.67430e-11; /* m^3 kg^-1 s^-2 */
+/* Polygon vertices [x,z] in km, z positive down. drho in g/cm3.
+   Returns gz in mGal at surface point xObsKm (z=0), Talwani 2D formula. */
+function signedArea(poly){var a=0;for(var i=0;i<poly.length;i++){
+ var p=poly[i],q=poly[(i+1)%poly.length];a+=p[0]*q[1]-q[0]*p[1];}return a/2;}
+function normalizePoly(poly){var p=poly.map(function(v){return v.slice();});
+ if(signedArea(p)<0)p.reverse();return p;} /* CCW in (x,z) plane */
+function edgeLogIntegral(p1,p2){ /* integral_0^1 ln|r(t)| dt, r relative to obs, metres */
+ var dx=p2[0]-p1[0],dz=p2[1]-p1[1],L=Math.sqrt(dx*dx+dz*dz);
+ if(L<1e-12)return 0;
+ var ux=dx/L,uz=dz/L;
+ var tFoot=-(p1[0]*dx+p1[1]*dz)/(L*L);
+ var fx=p1[0]+tFoot*dx,fz=p1[1]+tFoot*dz;
+ var h=Math.sqrt(fx*fx+fz*fz);
+ var u1=(p1[0]-fx)*ux+(p1[1]-fz)*uz,u2=u1+L;
+ function F(u){var r2=u*u+h*h;
+  var term=r2>0?u*0.5*Math.log(r2):0;
+  return term-u+(h>1e-12?h*Math.atan2(u,h):0);}
+ return (F(u2)-F(u1))/L;}
+function polygonGravity(xObsKm,polyKm,drhoGcc){
+ if(!polyKm||polyKm.length<3)return 0;
+ var poly=normalizePoly(polyKm).map(function(v){return [(v[0]-xObsKm)*1000,v[1]*1000];});
+ var Iz=0,Ix=0;
+ for(var i=0;i<poly.length;i++){var p1=poly[i],p2=poly[(i+1)%poly.length];
+  var dx=p2[0]-p1[0],dz=p2[1]-p1[1],li=edgeLogIntegral(p1,p2);
+  Iz+=-dx*li;Ix+=dz*li;}
+ var drho=drhoGcc*1000; /* kg/m3 */
+ return {gz:2*G_CONST*drho*Iz/1e-5,gx:2*G_CONST*drho*Ix/1e-5};}
+function gzAt(xObsKm,polyKm,drhoGcc){return polygonGravity(xObsKm,polyKm,drhoGcc).gz;}
+function profile(polyKm,drhoGcc,xs){return xs.map(function(x){return gzAt(x,polyKm,drhoGcc);});}
+function bouguerSlabMGal(rhoGcc,thicknessM){return 2*Math.PI*G_CONST*(rhoGcc*1000)*thicknessM/1e-5;}
+function massPerLength(polyKm,drhoGcc){ /* kg per metre of strike */
+ return Math.abs(signedArea(polyKm))*1e6*(drhoGcc*1000);}
+function centroid(polyKm){var a=signedArea(polyKm),cx=0,cz=0;
+ for(var i=0;i<polyKm.length;i++){var p=polyKm[i],q=polyKm[(i+1)%polyKm.length];
+  var cr=p[0]*q[1]-q[0]*p[1];cx+=(p[0]+q[0])*cr;cz+=(p[1]+q[1])*cr;}
+ if(Math.abs(a)<1e-12)return [0,0];return [cx/(6*a),cz/(6*a)];}
+function rmsDiff(a,b){var s=0;for(var i=0;i<a.length;i++)s+=(a[i]-b[i])*(a[i]-b[i]);
+ return Math.sqrt(s/Math.max(1,a.length));}
+function correlation(a,b){var n=a.length,ma=0,mb=0,i;
+ for(i=0;i<n;i++){ma+=a[i];mb+=b[i];}ma/=n;mb/=n;
+ var sab=0,saa=0,sbb=0;for(i=0;i<n;i++){sab+=(a[i]-ma)*(b[i]-mb);saa+=(a[i]-ma)*(a[i]-ma);sbb+=(b[i]-mb)*(b[i]-mb);}
+ return (saa>0&&sbb>0)?sab/Math.sqrt(saa*sbb):0;}
+/* least-squares scale alpha minimising |a - alpha*b| (equivalent-source density fit) */
+function fitScale(a,b){var num=0,den=0;for(var i=0;i<a.length;i++){num+=a[i]*b[i];den+=b[i]*b[i];}
+ return den>0?num/den:0;}
+function halfWidth(xs,ys){var peak=ys.reduce(function(m,v){return Math.abs(v)>Math.abs(m)?v:m;},0);
+ if(peak===0)return null;var half=peak/2,ip=ys.indexOf(peak),xl=null,xr=null,i;
+ for(i=ip;i>0;i--){if((ys[i]-half)*(ys[i-1]-half)<=0&&ys[i]!==ys[i-1]){
+  xl=xs[i-1]+(half-ys[i-1])/(ys[i]-ys[i-1])*(xs[i]-xs[i-1]);break;}}
+ for(i=ip;i<xs.length-1;i++){if((ys[i]-half)*(ys[i+1]-half)<=0&&ys[i]!==ys[i+1]){
+  xr=xs[i]+(half-ys[i])/(ys[i+1]-ys[i])*(xs[i+1]-xs[i]);break;}}
+ if(xl==null||xr==null)return null;return (xr-xl)/2;}
+
+var PRESETS={
+ orebody:{a:[[-8,1],[8,1],[8,3],[-8,3]],rhoA:0.6,
+          b:[[-16,3],[16,3],[16,7],[-16,7]],rhoB:0.25},
+ salt:{a:[[-6,0.5],[6,0.5],[9,6],[4,9],[-4,9],[-9,6]],rhoA:-0.35,
+       b:[[-14,2],[14,2],[14,8],[-14,8]],rhoB:-0.18},
+ fault:{a:[[-45,2],[0,2],[0,5],[45,5],[45,14],[-45,14]],rhoA:0.4,
+        b:[[-45,3.2],[6,3.2],[14,6],[45,6],[45,14],[-45,14]],rhoB:0.38},
+ cylinder:{a:null,rhoA:0.8,b:[[-10,2],[10,2],[10,6],[-10,6]],rhoB:0.45},
+ basin:{a:[[-22,0],[-14,3.5],[0,5],[14,3.5],[22,0]],rhoA:-0.45,
+        b:[[-16,0.8],[16,0.8],[16,4.2],[-16,4.2]],rhoB:-0.3}
+};
+PRESETS.cylinder.a=(function(){var p=[];for(var i=0;i<28;i++){var t=i/28*2*Math.PI;
+ p.push([Math.round(3*Math.cos(t)*100)/100,Math.round((4+3*Math.sin(t))*100)/100]);}return p;})();
+
+var XS=[];for(var xi=-50;xi<=50;xi+=1)XS.push(xi);
+var state={polyA:[],polyB:[],editing:"A",showB:true,drag:null};
+function $(id){return document.getElementById(id);}
+function fmt(v,d){return (v==null||!isFinite(v))?"—":v.toFixed(d==null?2:d);}
+function transformedB(){var sh=parseFloat($("shiftB").value),sc=parseFloat($("scaleB").value);
+ return state.polyB.map(function(v){return [v[0]*sc,Math.max(0.05,v[1]+sh)];});}
+function applyPreset(name){var p=PRESETS[name];if(!p)return;
+ state.polyA=p.a.map(function(v){return v.slice();});
+ state.polyB=p.b.map(function(v){return v.slice();});
+ $("rhoA").value=p.rhoA;$("rhoB").value=p.rhoB;$("shiftB").value=0;$("scaleB").value=1;
+ render();}
+function render(){
+ $("rhoAV").textContent=fmt(parseFloat($("rhoA").value));
+ $("rhoBV").textContent=fmt(parseFloat($("rhoB").value));
+ $("shiftBV").textContent=fmt(parseFloat($("shiftB").value),1);
+ $("scaleBV").textContent=fmt(parseFloat($("scaleB").value));
+ $("slabHV").textContent=$("slabH").value;$("slabRV").textContent=fmt(parseFloat($("slabR").value));
+ $("slabOut").textContent=fmt(bouguerSlabMGal(parseFloat($("slabR").value),parseFloat($("slabH").value)),2);
+ var rhoA=parseFloat($("rhoA").value),rhoB=parseFloat($("rhoB").value);
+ var pB=transformedB();
+ var profA=profile(state.polyA,rhoA,XS),profB=profile(pB,rhoB,XS);
+ state.profA=profA;state.profB=profB;
+ var peakA=profA.reduce(function(m,v){return Math.abs(v)>Math.abs(m)?v:m;},0);
+ var peakB=profB.reduce(function(m,v){return Math.abs(v)>Math.abs(m)?v:m;},0);
+ $("kPeakA").textContent=fmt(peakA,1);$("kPeakB").textContent=fmt(peakB,1);
+ $("kRmsDiff").textContent=fmt(rmsDiff(profA,profB),2);
+ $("kCorr").textContent=fmt(correlation(profA,profB),3);
+ var cA=centroid(state.polyA),cB=centroid(pB);
+ var rows=[
+  ["密度差 Δρ (g/cm³)",fmt(rhoA),fmt(rhoB)],
+  ["截面積 (km²)",fmt(Math.abs(signedArea(state.polyA)),1),fmt(Math.abs(signedArea(pB)),1)],
+  ["形心深度 (km)",fmt(cA[1],1),fmt(cB[1],1)],
+  ["單位走向質量 (10⁹ kg/m)",fmt(massPerLength(state.polyA,rhoA)/1e9,2),fmt(massPerLength(pB,rhoB)/1e9,2)],
+  ["異常峰值 (mGal)",fmt(peakA,2),fmt(peakB,2)],
+  ["異常半寬度 (km)",fmt(halfWidth(XS,profA),1),fmt(halfWidth(XS,profB),1)]];
+ $("cmpTable").querySelector("tbody").innerHTML=rows.map(function(r){
+  return "<tr><td>"+r[0]+"</td><td>"+r[1]+"</td><td>"+r[2]+"</td></tr>";}).join("");
+ drawSection(pB);drawProfile(profA,profB);
+}
+function ctxOf(id){var c=$(id);if(!c||!c.getContext)return null;try{return c.getContext("2d");}catch(e){return null;}}
+var VIEW={xmin:-50,xmax:50,zmax:15};
+function secPx(c,x,z){return [(x-VIEW.xmin)/(VIEW.xmax-VIEW.xmin)*c.width,z/VIEW.zmax*c.height];}
+function drawSection(pB){var c=$("section"),g=ctxOf("section");if(!g)return;
+ g.clearRect(0,0,c.width,c.height);
+ g.strokeStyle="#1c3a2f";g.fillStyle="#6f9c86";g.font="11px system-ui";
+ for(var gx=-50;gx<=50;gx+=10){var a=secPx(c,gx,0),b=secPx(c,gx,VIEW.zmax);
+  g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.stroke();g.fillText(gx+"",a[0]+2,14);}
+ for(var gz=0;gz<=15;gz+=3){var a2=secPx(c,VIEW.xmin,gz),b2=secPx(c,VIEW.xmax,gz);
+  g.beginPath();g.moveTo(a2[0],a2[1]);g.lineTo(b2[0],b2[1]);g.stroke();g.fillText(gz+" km",4,a2[1]-3);}
+ g.strokeStyle="#9dc4b2";g.lineWidth=2;g.beginPath();g.moveTo(0,1);g.lineTo(c.width,1);g.stroke();g.lineWidth=1;
+ function drawPoly(poly,fill,stroke,editable){
+  if(poly.length<2)return;g.beginPath();
+  poly.forEach(function(v,i){var p=secPx(c,v[0],v[1]);i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]);});
+  g.closePath();g.fillStyle=fill;g.fill();g.strokeStyle=stroke;g.lineWidth=2;g.stroke();g.lineWidth=1;
+  if(editable)poly.forEach(function(v){var p=secPx(c,v[0],v[1]);
+   g.fillStyle="#fff";g.beginPath();g.arc(p[0],p[1],5,0,2*Math.PI);g.fill();
+   g.strokeStyle=stroke;g.stroke();});}
+ if(state.showB)drawPoly(pB,"rgba(255,180,84,.28)","#ffb454",state.editing==="B");
+ drawPoly(state.polyA,"rgba(61,220,151,.30)","#3ddc97",state.editing==="A");
+ g.fillStyle="#3ddc97";g.font="bold 14px system-ui";g.fillText("A",14,34);
+ if(state.showB){g.fillStyle="#ffb454";g.fillText("B",34,34);}
+}
+function drawProfile(profA,profB){var c=$("profile"),g=ctxOf("profile");if(!g)return;
+ g.clearRect(0,0,c.width,c.height);
+ var diff=profA.map(function(v,i){return v-profB[i];});
+ var all=profA.concat(state.showB?profB:[],state.showB?diff:[]);
+ var mx=Math.max(1,Math.max.apply(null,all.map(Math.abs)))*1.15;
+ var y0=c.height/2,sy=(c.height/2-16)/mx;
+ g.strokeStyle="#2c5545";g.beginPath();g.moveTo(0,y0);g.lineTo(c.width,y0);g.stroke();
+ g.fillStyle="#6f9c86";g.font="11px system-ui";
+ g.fillText("+"+fmt(mx,0)+" mGal",6,16);g.fillText("−"+fmt(mx,0),6,c.height-8);
+ for(var gx=-50;gx<=50;gx+=10){var x=(gx+50)/100*c.width;
+  g.strokeStyle="#16302a";g.beginPath();g.moveTo(x,0);g.lineTo(x,c.height);g.stroke();
+  g.fillStyle="#6f9c86";g.fillText(gx+"",x+2,c.height-20);}
+ function line(ys,color,width){g.strokeStyle=color;g.lineWidth=width;g.beginPath();
+  ys.forEach(function(v,i){var x=(XS[i]+50)/100*c.width,y=y0-v*sy;i?g.lineTo(x,y):g.moveTo(x,y);});
+  g.stroke();g.lineWidth=1;}
+ if(state.showB){line(diff,"#ff6b81",1.4);line(profB,"#ffb454",2.2);}
+ line(profA,"#3ddc97",2.6);
+}
+/* editing */
+function canvasPos(ev){var c=$("section"),r=c.getBoundingClientRect();
+ return [VIEW.xmin+(ev.clientX-r.left)/r.width*(VIEW.xmax-VIEW.xmin),
+         Math.max(0.05,(ev.clientY-r.top)/r.height*VIEW.zmax)];}
+function activePoly(){return state.editing==="A"?state.polyA:state.polyB;}
+$("section").addEventListener("pointerdown",function(ev){
+ var pos=canvasPos(ev),poly=activePoly();
+ /* account for B transform when editing B: edit in untransformed coords approx */
+ var best=-1,bestD=2.2;
+ poly.forEach(function(v,i){var d=Math.hypot(v[0]-pos[0],(v[1]-pos[1])*2);
+  if(d<bestD){bestD=d;best=i;}});
+ if(best>=0){state.drag=best;}
+ else{ /* insert into nearest edge */
+  var bi=poly.length,bd=1e18;
+  for(var i=0;i<poly.length;i++){var p=poly[i],q=poly[(i+1)%poly.length];
+   var mx=(p[0]+q[0])/2,mz=(p[1]+q[1])/2,d=Math.hypot(mx-pos[0],mz-pos[1]);
+   if(d<bd){bd=d;bi=i+1;}}
+  poly.splice(bi,0,[Math.round(pos[0]*10)/10,Math.round(pos[1]*10)/10]);state.drag=bi;}
+ render();});
+$("section").addEventListener("pointermove",function(ev){if(state.drag==null)return;
+ var pos=canvasPos(ev),poly=activePoly();
+ poly[state.drag]=[Math.round(pos[0]*10)/10,Math.round(Math.max(0.05,pos[1])*10)/10];render();});
+["pointerup","pointerleave"].forEach(function(e){$("section").addEventListener(e,function(){state.drag=null;});});
+$("editA").addEventListener("click",function(){state.editing="A";
+ $("editA").setAttribute("aria-pressed","true");$("editB").setAttribute("aria-pressed","false");render();});
+$("editB").addEventListener("click",function(){state.editing="B";state.showB=true;
+ $("editB").setAttribute("aria-pressed","true");$("editA").setAttribute("aria-pressed","false");
+ $("toggleB").setAttribute("aria-pressed","true");render();});
+$("undoVertex").addEventListener("click",function(){var p=activePoly();
+ if(p.length>3)p.pop();render();});
+$("toggleB").addEventListener("click",function(){state.showB=!state.showB;
+ $("toggleB").setAttribute("aria-pressed",state.showB?"true":"false");render();});
+$("preset").addEventListener("change",function(){applyPreset($("preset").value);});
+["rhoA","rhoB","shiftB","scaleB","slabH","slabR"].forEach(function(id){
+ $(id).addEventListener("input",render);});
+$("fitB").addEventListener("click",function(){
+ var rhoB=parseFloat($("rhoB").value);
+ if(Math.abs(rhoB)<1e-6){$("status").textContent="Δρ_B 為 0，無法縮放擬合，請先給非零密度差。";return;}
+ var alpha=fitScale(state.profA,state.profB);
+ var newRho=Math.max(-1,Math.min(1.5,rhoB*alpha));
+ $("rhoB").value=newRho;
+ $("status").textContent="等效源擬合：Δρ_B 由 "+fmt(rhoB,3)+" 調整為 "+fmt(newRho,3)+
+  " g/cm³（最小二乘縮放 α="+fmt(alpha,3)+"）。注意形狀/深度仍與 A 不同——這正是非唯一性。";
+ render();});
+applyPreset("orebody");
+
+window.__app={polygonGravity:polygonGravity,gzAt:gzAt,profile:profile,signedArea:signedArea,
+ normalizePoly:normalizePoly,bouguerSlabMGal:bouguerSlabMGal,massPerLength:massPerLength,
+ centroid:centroid,rmsDiff:rmsDiff,correlation:correlation,fitScale:fitScale,halfWidth:halfWidth,
+ PRESETS:PRESETS,XS:XS,state:state,G_CONST:G_CONST};
+</script>
+</body>
+</html>
